@@ -1,7 +1,7 @@
 /** Pure, deterministic domain engine. All timestamps are Unix milliseconds. */
 export const MATCH_MS = 90 * 60 * 1000;
 export type Outcome = 'victory' | 'draw' | 'defeat' | 'inactive';
-export type Task = { id: string; title: string; notes: string; category: string; createdAt: number; completedAt: number | null; matchId: string | null; deleted: boolean };
+export type Task = { id: string; title: string; notes: string; category: string; createdAt: number; completedAt: number | null; matchId: string | null; deleted: boolean; pinned?: boolean; completedDays?: string[] };
 export type Match = { id: string; startsAt: number; endsAt: number; before: number; now: number; finalized: boolean; outcome: Outcome | null; delta: number; positionAfter: number | null };
 export type Schedule = { start: string; end: string; effectiveDay: string };
 export type Data = { version: 1; createdAt: number; schedules: Schedule[]; tasks: Task[]; matches: Match[]; position: number; peak: number; nickname: string };
@@ -64,22 +64,37 @@ export function currentMatch(data: Data, now: number): Match | undefined { retur
 export function completeTask(original: Data, id: string, now: number): Data {
   const data = reconcile(original, now); const match = currentMatch(data, now);
   const task = data.tasks.find(t => t.id === id);
-  if(!match || !task || task.deleted || task.completedAt !== null) return data;
-  task.completedAt = now; task.matchId = match.id; match.now++;
+  const day = dateKey(now);
+  if(!match || !task || task.deleted || (task.pinned ? (task.completedDays ?? []).includes(day) : task.completedAt !== null)) return data;
+  task.completedAt = now; task.matchId = match.id;
+  if(task.pinned) task.completedDays = [...new Set([...(task.completedDays ?? []), day])];
+  match.now++;
   return data;
 }
 export function undoTask(original: Data, id: string, now: number): Data {
   const data = reconcile(original, now); const match = currentMatch(data, now);
   const task = data.tasks.find(t => t.id === id);
   if(!match || !task || task.deleted || task.matchId !== match.id || task.completedAt === null) return data;
+  if(task.pinned) task.completedDays = (task.completedDays ?? []).filter(day => day !== dateKey(task.completedAt!));
   task.completedAt = null; task.matchId = null; match.now = Math.max(0, match.now-1);
   return data;
 }
 export function addTask(original: Data, title: string, notes: string, category: string, now: number, id: string): Data {
   const data = reconcile(original, now);
   if (!title.trim()) return data;
-  data.tasks.unshift({ id, title: title.trim(), notes: notes.trim(), category: category.trim(), createdAt: now, completedAt: null, matchId: null, deleted: false });
+  data.tasks.unshift({ id, title: title.trim(), notes: notes.trim(), category: category.trim(), createdAt: now, completedAt: null, matchId: null, deleted: false, pinned: false, completedDays: [] });
   return data;
+}
+export function setTaskPinned(original: Data, id: string, pinned: boolean, now: number): Data {
+  const data = reconcile(original, now); const task = data.tasks.find(t => t.id === id);
+  if(task && !task.deleted) {
+    task.pinned = pinned;
+    if(pinned && task.completedAt !== null && dateKey(task.completedAt) === dateKey(now)) task.completedDays = [...new Set([...(task.completedDays ?? []), dateKey(now)])];
+  }
+  return data;
+}
+export function taskCompletedOn(task: Task, now: number): boolean {
+  return task.pinned ? (task.completedDays ?? []).includes(dateKey(now)) : task.completedAt !== null;
 }
 export function updateTask(original: Data, id: string, patch: {title: string; notes: string; category: string}, now: number): Data {
   const data = reconcile(original, now); const task = data.tasks.find(t => t.id === id);

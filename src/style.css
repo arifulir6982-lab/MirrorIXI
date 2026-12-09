@@ -5,3 +5,5 @@
 @media(max-width:370px){.brand small{font-size:8px}.header-position{font-size:8px}.header-position b{font-size:16px}.hero h1{font-size:38px}.arena{padding:15px 10px}.scoreboard{gap:8px}.side strong{font-size:20px}.side small{font-size:9px}.score{font-size:75px!important}.arena-bottom{font-size:9px}.risk{max-width:115px}.metric-grid span{font-size:8px}.metric-grid strong{font-size:34px}.task-actions{gap:0}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 .developer-credit{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:24px 16px;color:#4B78A7;font-size:10px;letter-spacing:2px;text-transform:uppercase;font-weight:400}
+.task-row.pinned-task{border-color:#397dae;background:#13243a}.task-actions button.pin-active{color:#60AAE2}.task-actions button.pin-active svg{fill:#60AAE2}
+.task-check.task-complete{background:#17436a;border-color:#60AAE2;color:#b6e1ff;opacity:1}
