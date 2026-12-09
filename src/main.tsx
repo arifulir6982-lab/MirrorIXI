@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Plus, Check, Clock3, Flag, Trophy, Activity, ListTodo, Settings, Trash2, Pencil, X, RotateCcw, ChevronRight, Shield, TrendingDown, Target, Download } from 'lucide-react';
+import { Plus, Check, Clock3, Flag, Trophy, Activity, ListTodo, Settings, Trash2, Pencil, X, RotateCcw, ChevronRight, Shield, TrendingDown, Target, Download, Pin } from 'lucide-react';
 import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { addTask, classify, completeTask, currentMatch, dateKey, Data, deleteTask, hhmm, makeData, projected, reconcile, setSchedule, statistics, undoTask, updateTask, validSchedule, MATCH_MS } from './engine';
+import { addTask, classify, completeTask, currentMatch, dateKey, Data, deleteTask, hhmm, makeData, projected, reconcile, setSchedule, statistics, taskCompletedOn, setTaskPinned, undoTask, updateTask, validSchedule, MATCH_MS } from './engine';
 import './style.css';
 const KEY = 'you-vs-you-v1';
 const load = (): Data => {
@@ -46,8 +46,9 @@ function App() {
   const elapsed = match ? (now-match.startsAt)/MATCH_MS : 0;
   const stage= remaining<=10*60000?'critical':remaining<=30*60000?'urgent':remaining<=45*60000?'second-half':'early';
   const allTasks=data.tasks.filter(t=>!t.deleted);
-  const todo=allTasks.filter(t=>t.completedAt===null);
-  const done=allTasks.filter(t=>t.completedAt!==null).sort((a,b)=>(b.completedAt??0)-(a.completedAt??0));
+  const todo=allTasks.filter(t=>!taskCompletedOn(t,now)).sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned));
+  const done=allTasks.filter(t=>taskCompletedOn(t,now)).sort((a,b)=>(b.completedAt??0)-(a.completedAt??0));
+  const visibleTasks=[...todo,...done.filter(t=>t.pinned)];
   const predicted=projected(data,now);
   const positionGraph=[{game:'00',position:0},...completed.map((m,i)=>({game:String(i+1),position:m.positionAfter??0}))];
   const chartData=match?[...positionGraph,{game:String(completed.length+1),position:predicted,projected:true}]:positionGraph;
@@ -60,7 +61,7 @@ function App() {
   const taskPanel=(compact:boolean)=> <section className="panel tasks-panel">
     <div className="section-title"><div><div className="eyebrow">OPPORTUNITIES</div><h2>Scoring chances <span className="small-count">{todo.length}</span></h2></div><button className="icon-button" title="Add task" aria-label="Add task" onClick={()=>{resetForm();setShowForm(true)}}><Plus size={21}/></button></div>
     {showForm && <form className="task-form" onSubmit={save}><div className="form-head"><b>{editing?'EDIT OPPORTUNITY':'NEW OPPORTUNITY'}</b><button type="button" className="ghost-icon" onClick={resetForm}><X size={18}/></button></div><input autoFocus maxLength={120} placeholder="What must be done?" value={title} onChange={e=>setTitle(e.target.value)} required/><input maxLength={40} placeholder="Category (optional)" value={category} onChange={e=>setCategory(e.target.value)}/><textarea maxLength={1000} rows={2} placeholder="Notes (optional)" value={notes} onChange={e=>setNotes(e.target.value)}/><button className="primary" type="submit">{editing?'SAVE CHANGES':'ADD OPPORTUNITY'}</button></form>}
-    <div className="task-list">{todo.length===0?<div className="empty">No open opportunities. Add a task to create your next scoring chance.</div>:todo.map(t=><div className="task-row" key={t.id}><button className="task-check" disabled={!match} title={match?'Complete task +1 goal':'Scoring available during active hours'} onClick={()=>mutate((d,n)=>completeTask(d,t.id,n))}><Check size={17}/></button><div className="task-details"><b>{t.title}</b>{t.category&&<span className="task-tag">{t.category}</span>}{t.notes&&<small>{t.notes}</small>}</div><div className="task-actions"><button aria-label={`Edit ${t.title}`} onClick={()=>taskEdit(t)}><Pencil size={15}/></button><button aria-label={`Delete ${t.title}`} onClick={()=>mutate((d,n)=>deleteTask(d,t.id,n))}><Trash2 size={15}/></button></div></div>)}</div>
+    <div className="task-list">{visibleTasks.length===0?<div className="empty">No open opportunities. Add a task to create your next scoring chance.</div>:visibleTasks.map(t=>{const isDone=taskCompletedOn(t,now);return <div className={`task-row${t.pinned?' pinned-task':''}`} key={t.id}><button className={`task-check${isDone?' task-complete':''}`} disabled={!match||isDone} title={isDone?'Completed today':match?'Complete task +1 goal':'Scoring available during active hours'} onClick={()=>mutate((d,n)=>completeTask(d,t.id,n))}><Check size={17}/></button><div className="task-details"><b>{t.title}</b>{t.pinned&&<span className="task-tag">DAILY HABIT</span>}{t.category&&<span className="task-tag">{t.category}</span>}{t.notes&&<small>{t.notes}</small>}</div><div className="task-actions"><button className={t.pinned?'pin-active':''} aria-label={`${t.pinned?'Unpin':'Pin'} ${t.title}`} aria-pressed={!!t.pinned} title={t.pinned?'Unpin daily habit':'Pin as daily habit'} onClick={()=>mutate((d,n)=>setTaskPinned(d,t.id,!t.pinned,n))}><Pin size={15}/></button><button aria-label={`Edit ${t.title}`} onClick={()=>taskEdit(t)}><Pencil size={15}/></button><button aria-label={`Delete ${t.title}`} onClick={()=>mutate((d,n)=>deleteTask(d,t.id,n))}><Trash2 size={15}/></button></div></div>})}</div>
     {!compact&&<button className="new-task" onClick={()=>{resetForm();setShowForm(true)}}><Plus size={16}/> CREATE OPPORTUNITY</button>}
     <button className="completed-toggle" onClick={()=>setShowDone(!showDone)}><Check size={15}/>{done.length} COMPLETED TASKS <ChevronRight size={15} className={showDone?'rotate':''}/></button>
     {showDone&&<div className="done-list">{done.length===0?<div className="empty">No completed tasks yet.</div>:done.map(t=><div className="done-row" key={t.id}><div className="done-heading"><Check size={15}/><span>{t.title}</span></div><small>{t.completedAt?timestamp(t.completedAt):''} · {t.matchId?.replace('m-','MATCH ')}</small>{match&&t.matchId===match.id&&<button title="Undo this match's completion" onClick={()=>mutate((d,n)=>undoTask(d,t.id,n))}><RotateCcw size={14}/> UNDO</button>}</div>)}</div>}
