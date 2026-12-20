@@ -1,7 +1,8 @@
 /** Pure, deterministic domain engine. All timestamps are Unix milliseconds. */
 export const MATCH_MS = 90 * 60 * 1000;
 export type Outcome = 'victory' | 'draw' | 'defeat' | 'inactive';
-export type Task = { id: string; title: string; notes: string; category: string; createdAt: number; completedAt: number | null; matchId: string | null; deleted: boolean; pinned?: boolean; completedDays?: string[] };
+export type Difficulty = 'easy' | 'medium' | 'hard';
+export type Task = { id: string; title: string; notes: string; category: string; difficulty?: Difficulty; createdAt: number; completedAt: number | null; matchId: string | null; deleted: boolean; pinned?: boolean; completedDays?: string[] };
 export type Match = { id: string; startsAt: number; endsAt: number; before: number; now: number; finalized: boolean; outcome: Outcome | null; delta: number; positionAfter: number | null };
 export type Schedule = { start: string; end: string; effectiveDay: string };
 export type Data = { version: 1; createdAt: number; schedules: Schedule[]; tasks: Task[]; matches: Match[]; position: number; peak: number; nickname: string };
@@ -79,10 +80,10 @@ export function undoTask(original: Data, id: string, now: number): Data {
   task.completedAt = null; task.matchId = null; match.now = Math.max(0, match.now-1);
   return data;
 }
-export function addTask(original: Data, title: string, notes: string, category: string, now: number, id: string): Data {
+export function addTask(original: Data, title: string, notes: string, category: string, now: number, id: string, difficulty: Difficulty = 'medium'): Data {
   const data = reconcile(original, now);
   if (!title.trim()) return data;
-  data.tasks.unshift({ id, title: title.trim(), notes: notes.trim(), category: category.trim(), createdAt: now, completedAt: null, matchId: null, deleted: false, pinned: false, completedDays: [] });
+  data.tasks.unshift({ id, title: title.trim(), notes: notes.trim(), category: category.trim(), difficulty, createdAt: now, completedAt: null, matchId: null, deleted: false, pinned: false, completedDays: [] });
   return data;
 }
 export function setTaskPinned(original: Data, id: string, pinned: boolean, now: number): Data {
@@ -96,9 +97,9 @@ export function setTaskPinned(original: Data, id: string, pinned: boolean, now: 
 export function taskCompletedOn(task: Task, now: number): boolean {
   return task.pinned ? (task.completedDays ?? []).includes(dateKey(now)) : task.completedAt !== null;
 }
-export function updateTask(original: Data, id: string, patch: {title: string; notes: string; category: string}, now: number): Data {
+export function updateTask(original: Data, id: string, patch: {title: string; notes: string; category: string; difficulty?: Difficulty}, now: number): Data {
   const data = reconcile(original, now); const task = data.tasks.find(t => t.id === id);
-  if (task && !task.deleted && patch.title.trim()) Object.assign(task, {title: patch.title.trim(), notes: patch.notes.trim(), category: patch.category.trim()});
+  if (task && !task.deleted && patch.title.trim()) Object.assign(task, {title: patch.title.trim(), notes: patch.notes.trim(), category: patch.category.trim(), ...(patch.difficulty ? { difficulty: patch.difficulty } : {})});
   return data;
 }
 export function deleteTask(original: Data, id: string, now: number): Data {
