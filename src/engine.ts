@@ -1,11 +1,13 @@
 /** Pure, deterministic domain engine. All timestamps are Unix milliseconds. */
 export const MATCH_MS = 90 * 60 * 1000;
-export type Outcome = 'victory' | 'draw' | 'defeat' | 'inactive';
+export type Outcome = 'victory' | 'draw' | 'defeat' | 'inactive' | 'incomplete';
+export type Mode = 'practice' | 'competition';
 export type Difficulty = 'easy' | 'medium' | 'hard';
 export type Task = { id: string; title: string; notes: string; category: string; difficulty?: Difficulty; createdAt: number; completedAt: number | null; matchId: string | null; deleted: boolean; pinned?: boolean; completedDays?: string[] };
-export type Match = { id: string; startsAt: number; endsAt: number; before: number; now: number; finalized: boolean; outcome: Outcome | null; delta: number; positionAfter: number | null };
+export type Match = { id: string; startsAt: number; endsAt: number; before: number; now: number; finalized: boolean; outcome: Outcome | null; delta: number; positionAfter: number | null; manual?: boolean };
 export type Schedule = { start: string; end: string; effectiveDay: string };
-export type Data = { version: 1; createdAt: number; schedules: Schedule[]; tasks: Task[]; matches: Match[]; position: number; peak: number; nickname: string };
+export type PracticeRecord = { id: string; taskId: string; taskTitle?: string; completedAt: number; day: string };
+export type Data = { version: 1; createdAt: number; schedules: Schedule[]; tasks: Task[]; matches: Match[]; position: number; peak: number; nickname: string; mode?: Mode; practiceRecords?: PracticeRecord[] };
 export const defaultSchedule: Schedule = { start: '09:00', end: '21:00', effectiveDay: '0000-01-01' };
 export const dateKey = (timestamp: number) => { const d = new Date(timestamp); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 export const hhmm = (s: string) => { const [h,m] = s.split(':').map(Number); return h * 60 + m; };
@@ -23,7 +25,7 @@ export function windowsForDay(dayAt: number, schedule: Schedule) {
   }
   return windows;
 }
-export function makeData(now: number): Data { return { version: 1, createdAt: now, schedules: [defaultSchedule], tasks: [], matches: [], position: 0, peak: 0, nickname: 'ARIF' }; }
+export function makeData(now: number): Data { return { version: 1, createdAt: now, schedules: [defaultSchedule], tasks: [], matches: [], position: 0, peak: 0, nickname: 'ARIF', mode: 'practice', practiceRecords: [] }; }
 export function classify(before: number, now: number): { outcome: Outcome; delta: number } {
   if (now === 0) return { outcome: 'inactive', delta: -1 };
   if (now > before) return { outcome: 'victory', delta: 1 };
@@ -32,44 +34,54 @@ export function classify(before: number, now: number): { outcome: Outcome; delta
 }
 export function reconcile(original: Data, now: number): Data {
   const data = structuredClone(original);
-  if (now < data.createdAt) return data;
-  // Calendar windows are deterministic; do not invent matches prior to account creation.
-  const start = new Date(data.createdAt); start.setHours(0,0,0,0);
-  const today = new Date(now); today.setHours(0,0,0,0);
-  let previous = data.matches.at(-1);
-  for (let d = new Date(start); d.getTime() <= today.getTime(); d.setDate(d.getDate() + 1)) {
-    const day = dateKey(d.getTime());
-    for(const window of windowsForDay(d.getTime(), scheduleFor(day, data.schedules))) {
-      if(window.endsAt <= data.createdAt || window.startsAt > now) continue;
-      const id = `m-${window.startsAt}`;
-      let match = data.matches.find(m => m.id === id);
-      if(!match) {
-        match = { id, ...window, before: previous?.now ?? 0, now: 0, finalized: false, outcome: null, delta: 0, positionAfter: null };
-        data.matches.push(match);
-      }
-      if (!match.finalized && now >= match.endsAt) {
-        const result = classify(match.before, match.now);
-        match.outcome = result.outcome;
-        match.delta = result.delta;
-        data.position += result.delta;
-        data.peak = Math.max(data.position, data.peak);
-        match.positionAfter = data.position;
-        match.finalized = true;
-      }
-      previous = match;
-    }
+  data.mode ??= 'practice';
+  data.practiceRecords ??= [];
+  // Old releases generated sessions from the clock. Retain those rows, but close
+  // any unfinished scheduled rows without scoring them as deliberate competition.
+  for (const match of data.matches) if (!match.finalized && !match.manual) {
+    match.finalized = true; match.outcome = 'incomplete'; match.delta = 0; match.positionAfter = data.position;
+  }
+  const active = data.matches.find(m => m.manual && !m.finalized);
+  if (active && now >= active.endsAt) {
+    const result = classify(active.before, active.now);
+    active.outcome = result.outcome; active.delta = result.delta;
+    data.position += result.delta; data.peak = Math.max(data.position, data.peak);
+    active.positionAfter = data.position; active.finalized = true; data.mode = 'practice';
   }
   return data;
 }
-export function currentMatch(data: Data, now: number): Match | undefined { return data.matches.find(m => !m.finalized && m.startsAt <= now && m.endsAt > now); }
+export function currentMatch(data: Data, now: number): Match | undefined { return data.matches.find(m => m.manual && !m.finalized && m.startsAt <= now && m.endsAt > now); }
+export function setMode(original: Data, mode: Mode, now: number): Data {
+  const data = reconcile(original, now);
+  if (mode === 'practice') {
+    const active = data.matches.find(m => m.manual && !m.finalized);
+    if (active) { active.endsAt = now; active.finalized = true; active.outcome = 'incomplete'; active.delta = 0; active.positionAfter = data.position; }
+  }
+  data.mode = mode;
+  return data;
+}
+export function kickoff(original: Data, now: number, id: string): Data {
+  const data = reconcile(original, now);
+  if (data.mode !== 'competition' || data.matches.some(m => m.manual && !m.finalized)) return data;
+  const previous = [...data.matches].reverse().find(match => match.outcome !== 'incomplete');
+  data.matches.push({ id, startsAt: now, endsAt: now + MATCH_MS, before: previous?.now ?? 0, now: 0, finalized: false, outcome: null, delta: 0, positionAfter: null, manual: true });
+  return data;
+}
 export function completeTask(original: Data, id: string, now: number): Data {
   const data = reconcile(original, now); const match = currentMatch(data, now);
   const task = data.tasks.find(t => t.id === id);
   const day = dateKey(now);
-  if(!match || !task || task.deleted || (task.pinned ? (task.completedDays ?? []).includes(day) : task.completedAt !== null)) return data;
-  task.completedAt = now; task.matchId = match.id;
+  if(!task || task.deleted || (task.pinned ? (task.completedDays ?? []).includes(day) : task.completedAt !== null)) return data;
+  if (data.mode === 'competition') {
+    if (!match) return data;
+    task.completedAt = now; task.matchId = match.id; match.now++;
+  } else {
+    task.completedAt = now; task.matchId = null;
+    const records = data.practiceRecords!;
+    const recordId = `${task.id}-${now}`;
+    if (!records.some(record => record.id === recordId)) records.push({ id: recordId, taskId: task.id, taskTitle: task.title, completedAt: now, day });
+  }
   if(task.pinned) task.completedDays = [...new Set([...(task.completedDays ?? []), day])];
-  match.now++;
   return data;
 }
 export function undoTask(original: Data, id: string, now: number): Data {
@@ -118,9 +130,23 @@ export function setSchedule(original: Data, start: string, end: string, now: num
   return data;
 }
 export function projected(data: Data, now: number) { const match = currentMatch(data, now); return data.position + (match ? classify(match.before, match.now).delta : 0); }
+export function competitiveMatches(data: Data) { return data.matches.filter(m => m.finalized && m.outcome !== 'incomplete'); }
 export function statistics(data: Data) {
-  const completed = data.matches.filter(m => m.finalized);
+  const completed = competitiveMatches(data);
   let longest = 0, streak = 0;
   for(const match of completed) { streak = match.outcome === 'victory' ? streak+1 : 0; longest=Math.max(longest,streak); }
   return { total: completed.length, goals: completed.reduce((n,m)=>n+m.now,0), victories: completed.filter(m=>m.outcome==='victory').length, draws: completed.filter(m=>m.outcome==='draw').length, defeats: completed.filter(m=>m.outcome==='defeat').length, inactive: completed.filter(m=>m.outcome==='inactive').length, streak, longest };
+}
+export function practiceSummary(data: Data, now: number) {
+  const records = [...new Map((data.practiceRecords ?? []).map(record => [record.id, record])).values()];
+  const daily = new Map<string, number>();
+  for (const record of records) daily.set(record.day, (daily.get(record.day) ?? 0) + 1);
+  const today = dateKey(now);
+  const midnight = new Date(now); midnight.setHours(0,0,0,0);
+  const activity = Array.from({length: 7}, (_, index) => {
+    const day = new Date(midnight); day.setDate(day.getDate() - 6 + index);
+    const key = dateKey(day.getTime());
+    return { day: key, label: day.toLocaleDateString([], {weekday:'short'}), count: daily.get(key) ?? 0 };
+  });
+  return { today: daily.get(today) ?? 0, week: activity.reduce((total, day) => total + day.count, 0), bestDay: Math.max(0, ...daily.values()), activity };
 }
